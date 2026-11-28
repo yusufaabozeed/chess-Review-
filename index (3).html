@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>محلل الشطرنج</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef0f3;--card:#fff;--ink:#1b2330;--mute:#5d6878;--line:#d5dae1;--acc:#2f5d8a;
+--brilliant:#13a3a0;--great:#4a7bd0;--best:#3d9a54;--good:#7aa05a;--inacc:#d1a21f;--mistake:#df8330;--blunder:#c2413b}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#12171f;--card:#1b222d;--ink:#e8ecf2;--mute:#97a3b4;--line:#2e3846;--acc:#7fb0e0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Cairo,system-ui,sans-serif;line-height:1.7;padding:env(safe-area-inset-top,0) 16px 40px}
+main{max-width:880px;margin:0 auto}
+h1{font-size:2rem;font-weight:800;margin:28px 0 4px}
+p.sub{color:var(--mute);margin:0 0 20px}
+.panel,.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+textarea,input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;width:100%}
+textarea{min-height:76px;direction:ltr;text-align:left}
+input{direction:ltr;text-align:left}
+.row{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px}.row>label{flex:1;min-width:140px;font-size:.9rem;color:var(--mute)}
+button{font:inherit;font-weight:600;background:var(--acc);color:#fff;border:0;border-radius:6px;padding:10px 22px;cursor:pointer;margin-top:12px}
+button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#status{color:var(--mute);margin:8px 0;min-height:1.6em}
+.players{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pl{border:1px solid var(--line);border-radius:8px;padding:10px 14px}
+.pl b{display:block;direction:ltr;text-align:right}
+.big{font-size:2.4rem;font-weight:800;line-height:1.1}
+.mute{color:var(--mute);font-size:.88rem}
+table{width:100%;border-collapse:collapse;margin-top:10px;font-size:.95rem}
+td,th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:center}
+th:first-child,td:first-child{text-align:right}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:6px}
+svg.graph{width:100%;height:150px;display:block;margin-top:10px}
+.scroll{overflow-x:auto}
+.notable{direction:ltr;text-align:left;font-size:.92rem;margin:4px 0}
+.tag{font-weight:600;margin-inline-end:6px}
+details{margin-top:8px}summary{cursor:pointer;font-weight:600}
+.err{color:var(--blunder);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>محلل الشطرنج</h1>
+<p class="sub">الصق رابط حسابك على chess.com أو رابط لعبة أو PGN، والتحليل يتم بـ Stockfish داخل متصفحك.</p>
+<div class="panel">
+  <textarea id="inp" placeholder="https://www.chess.com/member/username&#10;https://www.chess.com/game/live/123456789&#10;أو PGN كامل"></textarea>
+  <div class="row">
+    <label>اسم المستخدم (مطلوب لرابط اللعبة أحياناً)<input id="usr" placeholder="username"></label>
+    <label>عدد الألعاب (للحساب)<select id="cnt"><option>3</option><option selected>5</option><option>10</option><option>20</option></select></label>
+    <label>عمق التحليل<select id="dep"><option value="10">10 (سريع)</option><option value="12" selected>12 (متوازن)</option><option value="14">14 (دقيق)</option><option value="16">16 (أدق وأبطأ)</option></select></label>
+  </div>
+  <button id="go">حلّل</button>
+  <div id="status" role="status"></div>
+</div>
+<div id="out"></div>
+<details class="panel"><summary>المنهجية</summary>
+<p><b>تحويل التقييم إلى نسبة فوز:</b> Win% = 50 + 50 × (2 / (1 + e<sup>−0.00368208·cp</sup>) − 1)، وهي صيغة Lichess المنشورة.</p>
+<p><b>دقة الحركة:</b> Accuracy% = 103.1668 × e<sup>−0.04354 × (Win%قبل − Win%بعد)</sup> − 3.1669. دقة اللعبة = متوسط بين المتوسط الموزون بتقلب الوضع والمتوسط التوافقي، على نهج Lichess. الأرقام قريبة من chess.com لكن غير مطابقة لأن CAPS عندهم غير منشورة.</p>
+<p><b>تصنيف الحركات:</b> حدود خسارة النقاط المتوقعة المنشورة في chess.com: أقل من 0.02 ممتازة، 0.05 جيدة، 0.10 دقة ناقصة، 0.20 خطأ، وأكثر من ذلك Blunder. نستخدم نسبة الفوز الموحدة (غير مرتبطة بتصنيف اللاعب).</p>
+<p><b>Brilliant و Great:</b> chess.com لا تنشر القيم الدقيقة، فهذه تعريفات تقريبية خاصة بالتطبيق. Brilliant: حركة أفضل أو قريبة من الأفضل (خسارة &lt; 0.02) فيها تضحية بمادة صافية لا تقل عن بيدقين بعد تسلسل الأخذ والاسترداد، واللاعب ليس رابحاً أصلاً (&lt; 85%) وليس خاسراً بعدها (&gt; 40%). Great: الحركة الأفضل وبينها وبين ثاني أفضل حركة فرق لا يقل عن 15 نقطة Win%. لا يوجد كشف لحركات الكتاب (Book).</p>
+<p><b>القيود:</b> التحليل بمحرك asm.js داخل المتصفح، فالعمق محدود مقارنة بخوادم chess.com. الأعماق الأعلى أبطأ.</p>
+</details>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const SF_URL="https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js";
+const CLS=[["brilliant","Brilliant","var(--brilliant)"],["great","Great","var(--great)"],["best","Best","var(--best)"],["excellent","Excellent","var(--best)"],["good","Good","var(--good)"],["inacc","Inaccuracy","var(--inacc)"],["mistake","Mistake","var(--mistake)"],["blunder","Blunder","var(--blunder)"]];
+const status=t=>$("status").textContent=t;
+let sf=null;
+
+/* ---------- engine ---------- */
+async function initEngine(){
+  if(sf)return;
+  const code=await (await fetch(SF_URL)).text();
+  sf=new Worker(URL.createObjectURL(new Blob([code],{type:"application/javascript"})));
+  await send("uci","uciok");
+  sf.postMessage("setoption name MultiPV value 2");
+  await send("isready","readyok");
+}
+function send(cmd,until){return new Promise(r=>{const h=e=>{if(String(e.data).startsWith(until)){sf.removeEventListener("message",h);r()}};sf.addEventListener("message",h);sf.postMessage(cmd)})}
+// returns {cp, cp2, best} from the side-to-move's view
+function search(fen,depth){return new Promise(res=>{
+  const lines={};
+  const h=e=>{const s=String(e.data);
+    if(s.startsWith("info")&&s.includes(" score ")&&s.includes(" pv ")){
+      const k=+((s.match(/multipv (\d+)/)||[0,1])[1]);
+      const m=s.match(/score (cp|mate) (-?\d+)/);if(!m)return;
+      let v=+m[2];if(m[1]=="mate")v=v>0?1000:-1000;
+      lines[k]={cp:Math.max(-1000,Math.min(1000,v)),mv:s.split(" pv ")[1].split(" ")[0]};
+    }
+    if(s.startsWith("bestmove")){sf.removeEventListener("message",h);
+      res({cp:lines[1]?lines[1].cp:0,cp2:lines[2]?lines[2].cp:null,best:lines[1]?lines[1].mv:null});}
+  };
+  sf.addEventListener("message",h);
+  sf.postMessage("position fen "+fen);sf.postMessage("go depth "+depth);
+})}
+
+/* ---------- maths ---------- */
+const W=cp=>50+50*(2/(1+Math.exp(-0.00368208*cp))-1);
+const moveAcc=d=>Math.min(100,Math.max(0,103.1668*Math.exp(-0.04354*Math.max(0,d))-3.1669));
+const VAL={p:1,n:3,b:3,r:5,q:9};
+function mat(g,col){let s=0;for(const row of g.board())for(const c of row)if(c&&c.type!="k")s+=(c.color==col?1:-1)*VAL[c.type];return s}
+// net material change for the mover after: move, opponent's worst capture, mover's best reply
+function sacrifice(fen,mv){
+  const g=new Chess(fen),me=g.turn(),m0=mat(g,me);
+  const played=g.move({from:mv.from,to:mv.to,promotion:mv.promotion});if(!played||mv.promotion)return false;
+  const caps=g.moves({verbose:true}).filter(x=>x.captured);
+  if(!caps.length)return false;
+  let worst=Infinity;
+  for(const c of caps){g.move(c);
+    let best=mat(g,me);
+    for(const r of g.moves({verbose:true})){g.move(r);best=Math.max(best,mat(g,me));g.undo()}
+    worst=Math.min(worst,best);g.undo();}
+  return worst-m0<=-2;
+}
+function stdev(a){const m=a.reduce((x,y)=>x+y,0)/a.length;return Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/a.length)}
+function gameAcc(items,wins){
+  // volatility-weighted mean + harmonic mean (Lichess approach)
+  if(!items.length)return 0;
+  const win=Math.max(2,Math.min(8,Math.floor(wins.length/10)));
+  let sw=0,s=0,inv=0;
+  for(const it of items){
+    const w=Math.max(.5,Math.min(12,stdev(wins.slice(it.i,it.i+win+1))||.5));
+    sw+=w;s+=w*it.acc;inv+=1/Math.max(it.acc,.1);
+  }
+  return (s/sw+items.length/inv)/2;
+}
+
+/* ---------- analysis of one game ---------- */
+async function analyze(pgn,depth,label){
+  const g=new Chess();
+  if(!g.load_pgn(pgn))throw new Error("تعذر قراءة الـ PGN");
+  const hdr=g.header(),hist=g.history({verbose:true});
+  const rep=new Chess(),fens=[rep.fen()];
+  for(const m of hist){rep.move(m.san);fens.push(rep.fen())}
+  const ev=[];
+  for(let i=0;i<fens.length;i++){
+    status(`${label}تحليل الوضع ${i+1} من ${fens.length}`);
+    const c=new Chess(fens[i]);
+    let r;
+    if(c.in_checkmate())r={cp:-1000,cp2:null,best:null};
+    else if(c.in_draw()||c.game_over())r={cp:0,cp2:null,best:null};
+    else r=await search(fens[i],depth);
+    const sgn=c.turn()=="w"?1:-1;
+    ev.push({cp:sgn*r.cp,cp2:r.cp2==null?null:sgn*r.cp2,best:r.best});
+  }
+  const per={w:{items:[],cls:{},cpl:[]},b:{items:[],cls:{},cpl:[]}};
+  const wins=ev.map(e=>W(e.cp)),notable=[];
+  hist.forEach((m,i)=>{
+    const sgn=m.color=="w"?1:-1,p=per[m.color];
+    const before=sgn*ev[i].cp,after=sgn*ev[i+1].cp;
+    const wb=W(before),wa=W(after),diff=wb-wa,loss=Math.max(0,diff)/100;
+    const uci=m.from+m.to+(m.promotion||"");
+    let c;
+    if(loss<0.02){
+      c=uci==ev[i].best?"best":"excellent";
+      if(uci==ev[i].best&&ev[i].cp2!=null&&wb-W(sgn*ev[i].cp2)>=15&&wb<92)c="great";
+      if(wb<85&&wa>40&&sacrifice(fens[i],m))c="brilliant";
+    }else c=loss<.05?"good":loss<.10?"inacc":loss<.20?"mistake":"blunder";
+    p.cls[c]=(p.cls[c]||0)+1;
+    p.items.push({i,acc:moveAcc(diff)});
+    p.cpl.push(Math.max(0,before-after));
+    if(["brilliant","great","blunder"].includes(c))notable.push({n:Math.floor(i/2)+1,col:m.color,san:m.san,c});
+  });
+  const fin=k=>({acc:gameAcc(per[k].items,wins),acpl:per[k].cpl.length?per[k].cpl.reduce((a,b)=>a+b,0)/per[k].cpl.length:0,cls:per[k].cls});
+  return{hdr,w:fin("w"),b:fin("b"),wins,notable,url:label};
+}
+
+/* ---------- chess.com ---------- */
+async function jget(u){const r=await fetch(u);if(!r.ok)throw new Error("فشل الطلب ("+r.status+") "+u);return r.json()}
+async function userGames(u,n){
+  const arc=(await jget(`https://api.chess.com/pub/player/${u}/games/archives`)).archives.reverse(),out=[];
+  for(const a of arc){
+    const gs=(await jget(a)).games.filter(x=>x.rules=="chess"&&x.pgn).reverse();
+    out.push(...gs);if(out.length>=n)break;
+  }
+  if(!out.length)throw new Error("لا توجد ألعاب لهذا المستخدم");
+  return out.slice(0,n);
+}
+async function gameById(id,u){
+  const arc=(await jget(`https://api.chess.com/pub/player/${u}/games/archives`)).archives.reverse().slice(0,18);
+  for(const a of arc){const g=(await jget(a)).games.find(x=>x.url&&x.url.endsWith("/"+id));if(g)return g}
+  throw new Error("لم أجد اللعبة ضمن آخر 18 شهراً لهذا المستخدم");
+}
+
+/* ---------- UI ---------- */
+function esc(s){return String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}
+function graph(wins){
+  const n=wins.length-1||1,pts=wins.map((v,i)=>`${(i/n*600).toFixed(1)},${(100-v).toFixed(1)}`).join(" ");
+  return `<svg class="graph" viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="منحنى التقييم">
+  <line x1="0" y1="50" x2="600" y2="50" stroke="var(--line)" stroke-dasharray="3 3"/>
+  <polygon points="0,100 ${pts} 600,100" fill="var(--acc)" opacity=".18"/>
+  <polyline points="${pts}" fill="none" stroke="var(--acc)" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>
+  <div class="mute">الأعلى = أفضل للأبيض، الأسفل = أفضل للأسود</div>`;
+}
+function gameCard(r){
+  const rows=CLS.map(([k,name,col])=>`<tr><td><span class="dot" style="background:${col}"></span>${name}</td><td>${r.w.cls[k]||0}</td><td>${r.b.cls[k]||0}</td></tr>`).join("");
+  const nt=r.notable.map(x=>{const col=CLS.find(c=>c[0]==x.c)[2];return`<div class="notable"><span class="tag" style="color:${col}">${x.c}</span>${x.n}${x.col=="w"?".":"..."} ${esc(x.san)}</div>`}).join("")||'<div class="mute">لا توجد حركات لافتة.</div>';
+  return`<div class="card"><div class="players">
+  <div class="pl"><span class="mute">الأبيض</span><b>${esc(r.hdr.White||"?")} ${esc(r.hdr.WhiteElo||"")}</b><div class="big">${r.w.acc.toFixed(1)}%</div><span class="mute">ACPL ${r.w.acpl.toFixed(0)}</span></div>
+  <div class="pl"><span class="mute">الأسود</span><b>${esc(r.hdr.Black||"?")} ${esc(r.hdr.BlackElo||"")}</b><div class="big">${r.b.acc.toFixed(1)}%</div><span class="mute">ACPL ${r.b.acpl.toFixed(0)}</span></div></div>
+  ${graph(r.wins)}<div class="scroll"><table><tr><th>التصنيف</th><th>الأبيض</th><th>الأسود</th></tr>${rows}</table></div>
+  <details><summary>الحركات اللافتة</summary>${nt}</details></div>`;
+}
+function summary(res,user){
+  const mine=res.map(r=>{const w=(r.hdr.White||"").toLowerCase()==user.toLowerCase();return w?r.w:r.b});
+  const avg=f=>mine.reduce((a,x)=>a+f(x),0)/mine.length;
+  const tot={};mine.forEach(x=>{for(const k in x.cls)tot[k]=(tot[k]||0)+x.cls[k]});
+  const chips=CLS.map(([k,n,c])=>`<span style="margin-inline-end:14px"><span class="dot" style="background:${c}"></span>${n} <b>${tot[k]||0}</b></span>`).join("");
+  return`<div class="card"><b style="direction:ltr;display:inline-block">${esc(user)}</b> <span class="mute">— ملخص ${res.length} لعبة</span>
+  <div class="row" style="align-items:flex-end"><div><div class="big">${avg(x=>x.acc).toFixed(1)}%</div><span class="mute">متوسط الدقة</span></div>
+  <div><div class="big">${avg(x=>x.acpl).toFixed(0)}</div><span class="mute">متوسط ACPL</span></div></div>
+  <div style="margin-top:12px;line-height:2.1">${chips}</div></div>`;
+}
+
+$("go").onclick=async()=>{
+  const btn=$("go"),raw=$("inp").value.trim(),depth=+$("dep").value,n=+$("cnt").value;
+  let user=$("usr").value.trim();
+  if(!raw){status("الصق رابطاً أو PGN أولاً.");return}
+  btn.disabled=true;$("out").innerHTML="";
+  try{
+    status("تحميل المحرك...");await initEngine();
+    let games=[],sum=null;
+    if(/\[Event |^\s*1\./m.test(raw)){games=[{pgn:raw}]}
+    else{
+      const gm=raw.match(/chess\.com\/(?:game\/(?:live|daily)|live\/game|daily\/game)\/(\d+)/);
+      const um=raw.match(/chess\.com\/(?:member|\w\w\/member)\/([\w-]+)/)||(!raw.includes("/")?[0,raw]:null);
+      if(gm){
+        if(!user){try{const d=await jget("https://www.chess.com/callback/live/game/"+gm[1]);user=d.players.top.username}catch(e){}}
+        if(!user)throw new Error("اكتب اسم المستخدم في الخانة المخصصة ليتم العثور على اللعبة.");
+        status("البحث عن اللعبة...");games=[await gameById(gm[1],user.toLowerCase())];
+      }else if(um){user=um[1];status("جلب الألعاب...");games=await userGames(user.toLowerCase(),n);sum=user}
+      else throw new Error("لم أتعرف على المدخل. استخدم رابط حساب أو لعبة من chess.com أو PGN.");
+    }
+    const res=[];
+    for(let i=0;i<games.length;i++){
+      const r=await analyze(games[i].pgn,depth,games.length>1?`لعبة ${i+1}/${games.length} — `:"");
+      res.push(r);
+      $("out").innerHTML=(sum?summary(res,sum):"")+res.map(gameCard).join("");
+    }
+    status("تم.");
+  }catch(e){status("");$("out").innerHTML=`<div class="card err">${esc(e.message)}</div>`}
+  btn.disabled=false;
+};
+</script>
+</body>
+</html>
